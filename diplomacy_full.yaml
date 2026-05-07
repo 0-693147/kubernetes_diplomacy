@@ -1,0 +1,121 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: diplomacy-app-deployment
+  namespace: diplomacy
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: diplomacy-app
+  template:
+    metadata:
+      labels:
+        app: diplomacy-app
+    spec:
+      imagePullSecrets:
+      - name: acr-auth
+      containers:
+      - name: diplomacy-app-container
+        image: diplomacycontainers.azurecr.io/diplomacy/diplomacy-app
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 5000
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: db-credentials
+              key: DATABASE_URL
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: diplomacy-app-expose
+  namespace: diplomacy
+spec:
+  type: ClusterIP
+  ports:
+  - port: 80
+    targetPort: 5000
+  selector:
+    app: diplomacy-app
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tls-ingress
+  namespace: diplomacy
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+
+    nginx.ingress.kubernetes.io/cors-allow-credentials: "true"
+    nginx.ingress.kubernetes.io/cors-max-age: "86400"
+    nginx.ingress.kubernetes.io/enable-modsecurity: "true"
+    nginx.ingress.kubernetes.io/enable-owasp-core-rules: "true"
+    nginx.ingress.kubernetes.io/limit-rps: "10"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "3"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - <domain_name>
+    secretName: secret-tls
+  rules:
+  - host: <domain_name>
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: diplomacy-app-expose
+            port:
+              number: 80
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-configuration
+  namespace: diplomacy
+data:
+  enable-access-logs: "true"
+
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+  namespace: diplomacy
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: <email>
+    privateKeySecretRef:
+      name: letsencrypt-prod
+    solvers:
+    - http01:
+        ingress:
+          ingressClassName: nginx
+
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging
+  namespace: diplomacy
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory # URL of the staging server
+    email: <email>
+    privateKeySecretRef:
+      name: letsencrypt-staging # Secret to store the private key
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: nginx # Update to match your ingress class
+
